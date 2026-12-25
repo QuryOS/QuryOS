@@ -1,9 +1,8 @@
-name: Publicar QuriOS
+name: Actualizar y publicar
 
 on:
   push:
-    paths:
-      - '*.zip'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,32 +21,38 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-      - name: Descomprimir el zip más reciente
+          ref: main
+
+      - name: Descomprimir ZIP y reemplazar archivos
         run: |
-          BEST=""; BT=0
-          for f in *.zip; do
-            T=$(git log -1 --format=%ct -- "$f")
-            if [ -n "$T" ] && [ "$T" -ge "$BT" ]; then BT=$T; BEST="$f"; fi
+          shopt -s nullglob
+          zips=(*.zip)
+          [ ${#zips[@]} -eq 0 ] && exit 0
+          for z in "${zips[@]}"; do
+            tmp=$(mktemp -d)
+            unzip -oq "$z" -d "$tmp"
+            rm -rf "$tmp/__MACOSX" "$tmp/.github" "$tmp/.git"
+            origen="$tmp"
+            # Si todo viene dentro de una sola carpeta, entrar en ella
+            items=("$tmp"/*)
+            if [ ${#items[@]} -eq 1 ] && [ -d "${items[0]}" ] && [ "$(basename "${items[0]}")" != "asistencia" ]; then
+              origen="${items[0]}"
+              rm -rf "$origen/.github" "$origen/.git"
+            fi
+            cp -R "$origen"/. .
+            rm "$z"
           done
-          echo "Usando: $BEST"
-          unzip -q -o "$BEST" -d site
-          rm -f site/LEEME.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Actualización desde ZIP"
+          git push
+
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
-          path: site
+          path: .
       - id: deploy
         uses: actions/deploy-pages@v4
-      - name: Borrar los zip ya publicados
-        if: success()
-        run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          if ls *.zip >/dev/null 2>&1; then
-            git rm -q -- *.zip
-            git commit -q -m "Limpiar zip ya publicado"
-            git push
-          fi
