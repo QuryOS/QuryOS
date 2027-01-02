@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="QuriOS">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>QuriOS</title>
-<meta name="webos-version" content="2.2.0">
+<meta name="webos-version" content="2.3.0">
 <style>
 :root{--acc:#5b8cff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -213,7 +213,7 @@ async function load(){try{const d=await idb();return await new Promise(r=>{const
 async function save(){try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put(S,'state')}catch(e){}}
 const cy=(s,seed=0)=>{let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;for(let i=0,c;i<s.length;i++){c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677)}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return(4294967296*(2097151&h2)+(h1>>>0)).toString(36)};
 const hp=x=>'c1:'+cy(S.salt+'|'+x),ck=(x,st)=>st&&st.startsWith('c1:')?hp(x)===st:x===st;
-const VER='2.2.0';
+const VER='2.3.0';
 function migrate(){if(!S.salt)S.salt=Math.random().toString(36).slice(2)+Date.now().toString(36);if((S.v||1)<2){if(S.pin&&!S.pin.startsWith('c1:'))S.pin=hp(S.pin);if(S.pat&&!S.pat.startsWith('c1:'))S.pat=hp(S.pat)}if(!S.musAdded){S.musAdded=true;if(S.dock&&S.dock.ids&&!S.dock.ids.includes('sys:mus')&&S.dock.ids.length<4)S.dock.ids.push('sys:mus')}S.v=2;(S.items||[]).forEach(i=>{i.p=i.p||0});save()}
 const hhmm=d=>d.toLocaleTimeString(S.lang||'es',{hour:'2-digit',minute:'2-digit',hour12:!!S.h12,timeZone:S.tz||undefined});
 const TZ=(()=>{const z=Intl.DateTimeFormat().resolvedOptions().timeZone,l=Intl.supportedValuesOf?Intl.supportedValuesOf('timeZone'):[];return l.includes(z)?l:[z,...l]})();
@@ -366,10 +366,49 @@ const guarded=(a,f)=>{const g=()=>{rec(a);f()};S.lk.includes(aid(a))&&(S.pin||S.
 function openApp(a){guarded(a,()=>openApp2(a))}
 function openApp2(a){window.__openT=Date.now();sfx('tap');vib(8);if(a.sys==='store'){renderStore();showScr('store')}else if(a.sys==='set'){renderSettings();showScr('settings')}else if(a.sys==='cam'){startCam();showScr('cam')}else if(a.sys==='mus'){renderMusic();$('#top').classList.add('hidemp');showScr('musscr')}else openViewer(a)}
 const has=id=>S.items.some(i=>i.id===id);
-function renderStore(){const c=$('#catalog');c.innerHTML='<button class="btn" id="cu" style="width:100%;margin-bottom:12px">Añadir app personalizada</button>';
- CATALOG.forEach(a=>{const inst=has(a.id),r=document.createElement('div');r.className='row';
-  r.innerHTML=`<div class="ic">${tile(a)}</div><div class="sp"><b>${a.name}</b><small>${a.kind}</small></div><button class="btn ${inst?'g':''}">${inst?'Quitar':'Instalar'}</button>`;
-  r.querySelector('button').onclick=()=>{if(inst)S.items=S.items.filter(x=>x.id!==a.id);else if(!place({id:a.id,k:'app',w:1,h:1,app:{name:a.name,icon:a.icon,color:a.color,url:a.url}}))return alert('No hay espacio en el escritorio.');save();render();renderStore()};c.append(r)});
+/* ===== Tienda web conectada: https://quryos.github.io/TiendaWebApps/ ===== */
+const TW_URL='https://quryos.github.io/TiendaWebApps/';
+let TWC=[],TWSTATE='',twTried=false;
+const twAbs=u=>{try{return new URL(u,TW_URL).href}catch(e){return ''}};
+function twNorm(r,i){
+ if(!r||typeof r!=='object')return null;
+ const name=String(r.nombre||r.name||'').trim(),u0=String(r.enlace||r.url||'').trim();if(!name||!u0)return null;
+ const url=twAbs(u0);if(!/^https?:/i.test(url))return null;
+ const slug=String(r.id||name).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+ const ic=String(r.icono||r.icon||'').trim();
+ return {id:'tw:'+slug,name,kind:String(r.categoria||r.category||'App web'),short:String(r.descripcion_corta||r.short||'').slice(0,90),icon:ic?twAbs(ic):'globe',color:i%6,url}}
+async function twLoad(force){
+ TWSTATE='cargando';
+ const get=async u=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),9000);
+  try{const r=await fetch(u+(force?'?t='+Date.now():''),{signal:c.signal,cache:'no-cache'});if(!r.ok)throw 0;return await r.json()}finally{clearTimeout(t)}};
+ try{
+  let raw=[];
+  for(const f of ['apps/index.json','apps.json']){try{const j=await get(TW_URL+f);raw=raw.concat(Array.isArray(j)?j:(j&&Array.isArray(j.apps)?j.apps:[]))}catch(e){}}
+  if(!raw.length)throw 0;
+  const seen={};TWC=raw.map(twNorm).filter(Boolean).filter(a=>seen[a.id]?0:(seen[a.id]=1));
+  putKV('twcat',{t:Date.now(),d:TWC});TWSTATE='ok'
+ }catch(e){const c=await getKV('twcat').catch(()=>null);if(c&&Array.isArray(c.d)&&c.d.length){TWC=c.d;TWSTATE='cache'}else{TWC=[];TWSTATE='error'}}}
+async function twIcon(u){try{const r=await fetch(u,{cache:'force-cache'});if(!r.ok)throw 0;const b=await r.blob();
+ return await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result);f.onerror=rej;f.readAsDataURL(b)})}catch(e){return u}}
+function renderStore(){const c=$('#catalog');c.innerHTML='';
+ const top=document.createElement('div');top.style.cssText='display:flex;gap:8px;margin-bottom:10px';
+ top.innerHTML='<button class="btn" id="cu" style="flex:1">Añadir app personalizada</button><button class="btn" id="tr" style="flex:none">Actualizar</button>';c.append(top);
+ const msgs={cargando:'Cargando la tienda...',ok:TWC.length+' apps de la tienda web',cache:'Sin conexión: mostrando la última lista guardada',error:'No se pudo cargar la tienda. Revisa tu conexión y toca Actualizar.','':'Toca Actualizar para cargar la tienda'};
+ const st=document.createElement('div');st.style.cssText='font-size:12px;opacity:.7;margin:0 4px 6px';st.textContent=msgs[TWSTATE]||'';c.append(st);
+ const head=t=>{const d=document.createElement('div');d.style.cssText='font-size:12px;font-weight:700;opacity:.7;margin:14px 4px 6px;text-transform:uppercase;letter-spacing:.8px';d.textContent=t;c.append(d)};
+ const row=a=>{const inst=has(a.id),r=document.createElement('div');r.className='row';
+  r.innerHTML=`<div class="ic">${tile(a)}</div><div class="sp"><b>${esc(a.name)}</b><small>${esc(a.kind)}${a.short?' · '+esc(a.short):''}</small></div><button class="btn ${inst?'g':''}">${inst?'Quitar':'Instalar'}</button>`;
+  r.querySelector('button').onclick=async e=>{const b=e.currentTarget;
+   if(inst){S.items=S.items.filter(x=>x.id!==a.id);save();render();renderStore();return}
+   b.disabled=true;b.textContent='Instalando...';
+   const icon=/^https?:/i.test(a.icon||'')?await twIcon(a.icon):a.icon;
+   if(!place({id:a.id,k:'app',w:1,h:1,app:{name:a.name,icon,color:a.color,url:a.url}})){b.disabled=false;b.textContent='Instalar';return alert('No hay espacio en el escritorio.')}
+   save();render();renderStore()};c.append(r)};
+ head('Tienda de apps web');TWC.forEach(row);if(!TWC.length&&TWSTATE!=='cargando'){const e=document.createElement('div');e.style.cssText='opacity:.6;font-size:13px;padding:8px 4px';e.textContent='Aún no hay apps cargadas.';c.append(e)}
+ head('Demos del sistema');CATALOG.forEach(row);
+ const go=f=>{twLoad(f).then(()=>renderStore())};
+ $('#tr').onclick=()=>{go(true);renderStore()};
+ if(!twTried){twTried=true;go(false)}
  $('#cu').onclick=()=>sheet('App personalizada',`<input class="fld" id="cn" placeholder="Nombre"><input class="fld" id="cl" placeholder="Enlace (https://...)"><textarea class="fld" id="ci" rows="3" placeholder="Icono: código SVG, base64 o URL de imagen"></textarea><input type="file" id="cf" accept="image/*" class="fld"><button class="btn" id="cs" style="width:100%">Instalar</button>`,()=>{
   let up='';$('#cf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>up=r.result;r.readAsDataURL(f)};
   $('#cs').onclick=()=>{const n=$('#cn').value.trim(),u=$('#cl').value.trim();if(!n||!u)return alert('Escribe nombre y enlace.');
